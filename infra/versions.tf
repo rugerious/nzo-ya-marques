@@ -6,6 +6,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "6.70.0" # released 26 Aug 2026, pinned on purpose
     }
+    archive = {
+      source  = "hashicorp/archive"
+      version = "~> 2.7" # zips the job radar Lambda; the lock file pins the exact build
+    }
   }
 
   # The bucket name is passed at init time so the account ID stays out of this public repo:

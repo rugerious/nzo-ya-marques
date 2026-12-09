@@ -1,0 +1,28 @@
+variable "name_prefix" {
+  description = "Prefix for every resource name."
+  type        = string
+  default     = "nzo"
+}
+
+variable "source_dir" {
+  description = "Folder with the Lambda Python code (handler.py, reed.py, sieve.py)."
+  type        = string
+}
+
+variable "reed_key_param" {
+  description = "SSM SecureString holding the Reed API key (created by hand)."
+  type        = string
+  default     = "/nzo/job-radar/reed-api-key"
+}
+
+variable "searches_param" {
+  description = "SSM String holding the private JSON search list (created by hand)."
+  type        = string
+  default     = "/nzo/job-radar/searches"
+}
+
+variable "schedule" {
+  description = "How often the radar runs."
+  type        = string
+  default     = "rate(3 hours)"
+}

@@ -33,6 +33,13 @@ jobs:
       - run: python3 -I briefing/build.py --check
       - run: python3 -I briefing/weather.py --check
 
+  job-radar:
+    name: job radar (tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -I -m unittest discover -s job-radar/tests -v
+
   secrets:
     name: secrets (gitleaks)
     runs-on: ubuntu-latest
