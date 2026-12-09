@@ -1,0 +1,20 @@
+{
+  "defaults": {
+    "location": "London",
+    "distance_miles": 20
+  },
+  "searches": [
+    {
+      "keywords": "Terraform",
+      "layer": "core"
+    },
+    {
+      "keywords": "Kubernetes",
+      "layer": "half"
+    },
+    {
+      "keywords": "platform engineer",
+      "layer": "stretch"
+    }
+  ]
+}

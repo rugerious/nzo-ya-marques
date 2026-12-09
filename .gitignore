@@ -19,3 +19,7 @@ Thumbs.db
 
 # Python bytecode cache
 __pycache__/
+
+# Job radar: build output and the private search list (that one lives in SSM)
+infra/job-radar/.build/
+job-radar/config/searches.json
