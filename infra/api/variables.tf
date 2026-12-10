@@ -28,3 +28,9 @@ variable "jobs_table_arn" {
   description = "ARN of the job radar table (read, and the applied flag)."
   type        = string
 }
+
+variable "searches_param" {
+  description = "SSM parameter with the radar's search list; its keywords are the skills used for relevance."
+  type        = string
+  default     = "/nzo/job-radar/searches"
+}

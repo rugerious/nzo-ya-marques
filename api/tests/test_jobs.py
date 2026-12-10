@@ -9,6 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import jobs  # noqa: E402
 
+_real_load_terms = jobs.load_terms
+jobs.load_terms = lambda ssm=None: []  # no SSM in tests; relevance has its own tests below
+
 NOW = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
 
 
@@ -102,6 +105,40 @@ class ListJobs(unittest.TestCase):
         jobs.list_jobs(table)
         expr = table.scans[0]["ProjectionExpression"]
         self.assertTrue(all(p.strip().startswith("#") for p in expr.split(",")))  # "status" is a reserved word
+
+
+class Relevance(unittest.TestCase):
+    CONFIG = {"searches": [{"keywords": "AWS"}, {"keywords": "Terraform"}, {"keywords": "cloud  network engineer"},
+                           {"keywords": "IAM"}, {"keywords": "aws"}]}
+
+    def test_terms_are_whole_words_any_case_and_unique(self):
+        terms = jobs.skill_terms(self.CONFIG)
+        self.assertEqual([p for p, _ in terms], ["AWS", "Terraform", "cloud network engineer", "IAM"])
+        self.assertEqual(jobs.skills_in("We run on aws with terraform; Cloud Network\nEngineer wanted", terms),
+                         ["AWS", "Terraform", "cloud network engineer"])
+        self.assertEqual(jobs.skills_in("Diagram of an IAMS-certified laws firm", terms), [])  # no partial words
+
+    def test_jobs_carry_their_skills_but_not_the_description(self):
+        terms = jobs.skill_terms(self.CONFIG)
+        table = FakeTable([item("reed#1", "2026-12-01", description="Accounts payable, invoices"),
+                           item("reed#2", "2026-12-02", description="AWS landing zone in Terraform")])
+        listed = {j["id"]: j for j in jobs.list_jobs(table, terms)}
+        self.assertEqual(listed["1"]["skills"], [])
+        self.assertEqual(listed["2"]["skills"], ["AWS", "Terraform"])
+        self.assertNotIn("description", listed["2"])
+
+    def test_without_terms_relevance_is_simply_absent(self):
+        listed = jobs.list_jobs(FakeTable([item("reed#1", "2026-12-01")]))
+        self.assertNotIn("skills", listed[0])
+
+    def test_unreadable_search_list_turns_relevance_off(self):
+        class Broken:
+            def get_parameter(self, Name):
+                raise RuntimeError("AccessDenied")
+        jobs._terms_cache.clear()
+        import os
+        os.environ["SEARCHES_PARAM"] = "/x"
+        self.assertEqual(_real_load_terms(Broken()), [])
 
 
 class Mute(unittest.TestCase):

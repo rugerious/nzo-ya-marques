@@ -55,7 +55,8 @@
   .job .act.done { color: var(--green); border-color: var(--green); }
   .job .mute { font: inherit; font-size: 12px; padding: 2px 0; background: none; border: 0; color: var(--soft); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
   .job .mute:hover { color: var(--ink); }
-  .v.muted { background: var(--border); }
+  .v.muted, .v.offtarget { background: var(--border); }
+  .job .k { grid-column: 2; font-family: var(--mono); font-size: 12px; color: var(--green); }
   .more { align-self: center; }
 </style>
 </head>
@@ -81,6 +82,7 @@
       <button class="tab" type="button" data-tab="check" aria-pressed="false">Check<span class="n" id="n-check"></span></button>
       <button class="tab" type="button" data-tab="exclude" aria-pressed="false">Excluded<span class="n" id="n-exclude"></span></button>
       <button class="tab" type="button" data-tab="applied" aria-pressed="false">Applied<span class="n" id="n-applied"></span></button>
+      <button class="tab" type="button" data-tab="offtarget" aria-pressed="false">Off-target<span class="n" id="n-offtarget"></span></button>
       <button class="tab" type="button" data-tab="muted" aria-pressed="false">Muted<span class="n" id="n-muted"></span></button>
       <input class="search" id="radar-search" type="search" placeholder="Filter by title, employer or place" aria-label="Filter jobs">
     </div>
@@ -191,8 +193,12 @@
     function bucket(j) {
       if (j.status === 'applied') return 'applied';
       if (j.status === 'expired') return 'expired';
-      return j.muted ? 'muted' : j.verdict;
+      if (j.muted) return 'muted';
+      // Relevance: none of your skills in the ad. Excluded stays excluded either way.
+      if (j.verdict !== 'exclude' && Array.isArray(j.skills) && !j.skills.length) return 'offtarget';
+      return j.verdict;
     }
+    function score(j) { return Array.isArray(j.skills) ? j.skills.length : 0; }
     function norm(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
     function money(j) {
       var lo = j.salary_min, hi = j.salary_max;
@@ -216,7 +222,9 @@
       var m = el('span', 'm', meta);
       if (others.length) m.title = [j].concat(others).map(function (o) { return o.location; }).join(', ');
       li.appendChild(m);
+      if (j.skills && j.skills.length) li.appendChild(el('span', 'k', j.skills.join(' · ')));
       if (j.muted) li.appendChild(el('span', 'r', j.muted));
+      else if (bucket(j) === 'offtarget') li.appendChild(el('span', 'r', 'None of your skills appear in this ad'));
       else if (j.verdict !== 'keep' && j.reasons && j.reasons.length) li.appendChild(el('span', 'r', j.reasons[0]));
       var acts = el('div', 'acts');
       var b = el('button', 'act' + (j.status === 'applied' ? ' done' : ''), j.status === 'applied' ? 'Applied ✓' : 'Mark applied');
@@ -236,7 +244,7 @@
 
     function render() {
       var q = $('radar-search').value.trim().toLowerCase();
-      var counts = { keep: 0, check: 0, exclude: 0, applied: 0, muted: 0 };
+      var counts = { keep: 0, check: 0, exclude: 0, applied: 0, offtarget: 0, muted: 0 };
       var counted = {};
       all.forEach(function (j) {  // count rows, not ads: clones in other cities are one row
         var k = bucket(j), key = k + '|' + norm(j.title) + '|' + norm(j.employer);
@@ -247,6 +255,8 @@
         if (bucket(j) !== tab) return false;
         return !q || [j.title, j.employer, j.location].join(' ').toLowerCase().indexOf(q) !== -1;
       });
+      // Most of your skills first; the list from the API is already newest first, and sort is stable.
+      if (tab === 'keep' || tab === 'check') list.sort(function (a, b) { return score(b) - score(a); });
       // The same title from the same employer in many cities is one row.
       var groups = [], seen = {};
       list.forEach(function (j) {

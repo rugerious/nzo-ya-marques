@@ -119,6 +119,9 @@ resource "aws_lambda_permission" "api" {
 
 # ---------- job radar (owner only; the group check lives in the code) ----------
 
+data "aws_region" "current" {}
+data "aws_caller_identity" "current" {}
+
 resource "aws_cloudwatch_log_group" "jobs" {
   name              = "/aws/lambda/${var.name_prefix}-api-jobs"
   retention_in_days = 14
@@ -140,6 +143,11 @@ data "aws_iam_policy_document" "jobs" {
     actions   = ["dynamodb:Scan", "dynamodb:UpdateItem"]
     resources = [var.jobs_table_arn]
   }
+  statement {
+    sid       = "SkillsForRelevance"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${var.searches_param}"]
+  }
 }
 
 resource "aws_iam_role_policy" "jobs" {
@@ -159,7 +167,8 @@ resource "aws_lambda_function" "jobs" {
 
   environment {
     variables = {
-      TABLE_NAME = var.jobs_table_name
+      TABLE_NAME     = var.jobs_table_name
+      SEARCHES_PARAM = var.searches_param
     }
   }
 
