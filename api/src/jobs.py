@@ -2,6 +2,11 @@
 
 GET  /api/jobs                              every job the radar has stored, without descriptions
 POST /api/jobs/{source}/{job_id}/applied    body {"applied": true|false}: mark or unmark as applied
+POST /api/mute                              body {"employer": "...", "muted": true|false}
+
+Muting happens when jobs are read, not when they are stored: nothing is deleted,
+and a mute or unmute shows up on the next page load. The muted employers live in
+the radar's own table (item meta#mute), never in this public repo.
 
 API Gateway's JWT authorizer has already verified the Cognito ID token. This
 code adds the second check: only the "owner" group may see or change jobs.
@@ -21,6 +26,9 @@ LIST_FIELDS = ["pk", "source", "title", "employer", "location", "salary_min", "s
                "posted", "expires", "verdict", "reasons", "status", "applied_at", "first_seen", "layers"]
 SOURCES = {"reed", "adzuna"}
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+MUTE_PK = "meta#mute"
+# Generic, so they can live in code: titles like these are course sellers, not jobs.
+MUTED_TITLE_PHRASES = ("no experience needed", "no experience required")
 
 
 # ---------- helpers ----------
@@ -60,18 +68,51 @@ def shape(item: dict) -> dict:
 
 # ---------- the two operations (table injected, so they test without AWS) ----------
 
+def norm(text) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def mute_reason(job: dict, employers: set[str]) -> str | None:
+    if norm(job.get("employer")) in employers:
+        return f"employer muted: {job.get('employer')}"
+    title = norm(job.get("title"))
+    for phrase in MUTED_TITLE_PHRASES:
+        if phrase in title:
+            return f'title says "{phrase}"'
+    return None
+
+
 def list_jobs(table) -> list[dict]:
-    names = {f"#f{i}": f for i, f in enumerate(LIST_FIELDS)}
+    fields = LIST_FIELDS + ["employers"]  # "employers" only exists on the meta#mute item
+    names = {f"#f{i}": f for i, f in enumerate(fields)}
     kwargs = {"ProjectionExpression": ", ".join(names), "ExpressionAttributeNames": names}
-    jobs = []
+    jobs, employers = [], set()
     while True:
         page = table.scan(**kwargs)
-        jobs.extend(shape(it) for it in page.get("Items", []) if not it.get("pk", "").startswith("meta#"))
+        for it in page.get("Items", []):
+            pk = it.get("pk", "")
+            if pk == MUTE_PK:
+                employers = {norm(e) for e in it.get("employers", [])}
+            elif not pk.startswith("meta#"):
+                jobs.append(shape(it))
         if "LastEvaluatedKey" not in page:
             break
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    for job in jobs:
+        reason = mute_reason(job, employers)
+        if reason:
+            job["muted"] = reason
     jobs.sort(key=lambda j: (j.get("posted") or j.get("first_seen") or ""), reverse=True)
     return jobs
+
+
+def set_muted(table, employer: str, muted: bool) -> None:
+    """Employers are kept as a DynamoDB string set: ADD and DELETE are atomic and idempotent."""
+    table.update_item(
+        Key={"pk": MUTE_PK},
+        UpdateExpression=("ADD" if muted else "DELETE") + " employers :e",
+        ExpressionAttributeValues={":e": {norm(employer)}},
+    )
 
 
 def set_applied(table, source: str, job_id: str, applied: bool, now: datetime) -> dict:
@@ -102,6 +143,17 @@ def route(event: dict, table, now: datetime | None = None) -> dict:
 
     if method == "GET" and not params:
         return response(200, {"jobs": list_jobs(table)})
+
+    if method == "POST" and event.get("rawPath", "").rstrip("/").endswith("/api/mute"):
+        try:
+            body = json.loads(event.get("body") or "{}")
+        except json.JSONDecodeError:
+            return response(400, {"message": "Body must be JSON."})
+        employer = norm(body.get("employer"))
+        if not employer or len(employer) > 120 or not isinstance(body.get("muted"), bool):
+            return response(400, {"message": 'Send {"employer": "...", "muted": true|false}.'})
+        set_muted(table, employer, body["muted"])
+        return response(200, {"employer": employer, "muted": body["muted"]})
 
     if method == "POST":
         source, job_id = params.get("source", ""), params.get("job_id", "")

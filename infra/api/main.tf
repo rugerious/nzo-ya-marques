@@ -174,7 +174,7 @@ resource "aws_apigatewayv2_integration" "jobs" {
 }
 
 resource "aws_apigatewayv2_route" "jobs" {
-  for_each = toset(["GET /api/jobs", "POST /api/jobs/{source}/{job_id}/applied"])
+  for_each = toset(["GET /api/jobs", "POST /api/jobs/{source}/{job_id}/applied", "POST /api/mute"])
 
   api_id             = aws_apigatewayv2_api.private.id
   route_key          = each.value
@@ -188,5 +188,5 @@ resource "aws_lambda_permission" "api_jobs" {
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.jobs.function_name
   principal     = "apigateway.amazonaws.com"
-  source_arn    = "${aws_apigatewayv2_api.private.execution_arn}/*/*/api/jobs*"
+  source_arn    = "${aws_apigatewayv2_api.private.execution_arn}/*/*/api/*"
 }
