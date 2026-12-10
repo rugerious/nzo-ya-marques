@@ -30,6 +30,8 @@ class FakeTable:
     def scan(self, **kw):
         self.scans.append(kw)
         keys = sorted(self.items)
+        if "TotalSegments" in kw:  # parallel scan: each segment owns every n-th key
+            keys = keys[kw["Segment"]::kw["TotalSegments"]]
         start = keys.index(kw["ExclusiveStartKey"]["pk"]) + 1 if "ExclusiveStartKey" in kw else 0
         chunk = keys[start:start + self.page_size]
         names = kw["ExpressionAttributeNames"].values()
@@ -94,7 +96,14 @@ class ListJobs(unittest.TestCase):
         self.assertEqual(body["jobs"][0]["salary_min"], 50000)
         self.assertEqual(body["jobs"][0]["salary_max"], 60000.5)
         self.assertEqual(body["jobs"][1]["source"], "adzuna")
-        self.assertEqual(len(table.scans), 2)  # followed the second page
+        self.assertEqual(sorted(s["Segment"] for s in table.scans), [0, 1, 2, 3])  # one reader per segment
+
+    def test_segments_follow_their_own_pages(self):
+        table = FakeTable([item(f"reed#{i:02d}", f"2026-12-{1 + i % 9:02d}") for i in range(30)], page_size=2)
+        listed = jobs.list_jobs(table)
+        self.assertEqual(len(listed), 30)
+        self.assertEqual(len({j["id"] for j in listed}), 30)  # nothing read twice, nothing missed
+        self.assertGreater(len(table.scans), 4)                 # some segments needed more than one page
 
     def test_bookkeeping_items_are_not_jobs(self):
         table = FakeTable([item("reed#1", "2026-12-01"), {"pk": "meta#adzuna-last-run", "value": "2026-12-10"}])

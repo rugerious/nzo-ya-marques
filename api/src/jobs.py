@@ -116,29 +116,45 @@ def load_terms(ssm=None) -> list[tuple[str, re.Pattern]]:
 
 
 def skills_in(text: str, terms) -> list[str]:
-    return [phrase for phrase, rx in terms if rx.search(text)]
+    # A plain substring test (fast, in C) rules out most terms before any regex runs.
+    low = text.lower()
+    return [phrase for phrase, rx in terms if phrase.lower().split()[0] in low and rx.search(text)]
+
+
+SCAN_SEGMENTS = 4  # parallel scan: four readers instead of one, same items
+
+
+def scan_all(table, **kwargs) -> list[dict]:
+    """Every item, read by SCAN_SEGMENTS workers in parallel, each following its own pages."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def segment(n: int) -> list[dict]:
+        args, items = dict(kwargs, Segment=n, TotalSegments=SCAN_SEGMENTS), []
+        while True:
+            page = table.scan(**args)
+            items.extend(page.get("Items", []))
+            if "LastEvaluatedKey" not in page:
+                return items
+            args["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    with ThreadPoolExecutor(max_workers=SCAN_SEGMENTS) as pool:
+        return [it for part in pool.map(segment, range(SCAN_SEGMENTS)) for it in part]
 
 
 def list_jobs(table, terms=None) -> list[dict]:
     terms = terms or []
     fields = LIST_FIELDS + ["employers"] + (["description"] if terms else [])  # "employers": meta#mute only
     names = {f"#f{i}": f for i, f in enumerate(fields)}
-    kwargs = {"ProjectionExpression": ", ".join(names), "ExpressionAttributeNames": names}
     jobs, employers = [], set()
-    while True:
-        page = table.scan(**kwargs)
-        for it in page.get("Items", []):
-            pk = it.get("pk", "")
-            if pk == MUTE_PK:
-                employers = {norm(e) for e in it.get("employers", [])}
-            elif not pk.startswith("meta#"):
-                job = shape(it)
-                if terms:
-                    job["skills"] = skills_in(f"{it.get('title', '')}\n{it.get('description', '')}", terms)
-                jobs.append(job)
-        if "LastEvaluatedKey" not in page:
-            break
-        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    for it in scan_all(table, ProjectionExpression=", ".join(names), ExpressionAttributeNames=names):
+        pk = it.get("pk", "")
+        if pk == MUTE_PK:
+            employers = {norm(e) for e in it.get("employers", [])}
+        elif not pk.startswith("meta#"):
+            job = shape(it)
+            if terms:
+                job["skills"] = skills_in(f"{it.get('title', '')}\n{it.get('description', '')}", terms)
+            jobs.append(job)
     for job in jobs:
         reason = mute_reason(job, employers)
         if reason:
