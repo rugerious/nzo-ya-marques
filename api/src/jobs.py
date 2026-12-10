@@ -29,7 +29,8 @@ from me import groups_from
 _terms_cache: dict[str, list[tuple[str, re.Pattern]]] = {}
 
 LIST_FIELDS = ["pk", "source", "title", "employer", "location", "salary_min", "salary_max", "url",
-               "posted", "expires", "verdict", "reasons", "status", "applied_at", "first_seen", "layers"]
+               "posted", "expires", "verdict", "reasons", "status", "applied_at", "first_seen", "layers",
+               "fit_score", "fit"]
 SOURCES = {"reed", "adzuna"}
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 MUTE_PK = "meta#mute"

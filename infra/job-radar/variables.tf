@@ -32,3 +32,15 @@ variable "adzuna_keys_param" {
   type        = string
   default     = "/nzo/job-radar/adzuna-keys"
 }
+
+variable "profile_param" {
+  description = "SSM String with the candidate profile used to score fit (created by hand, private)."
+  type        = string
+  default     = "/nzo/job-radar/profile"
+}
+
+variable "fit_model_id" {
+  description = "Bedrock model that scores fit. Nova Lite: cheap, and already proven in this account."
+  type        = string
+  default     = "amazon.nova-lite-v1:0"
+}

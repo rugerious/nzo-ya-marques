@@ -57,6 +57,12 @@
   .job .mute:hover { color: var(--ink); }
   .v.muted, .v.offtarget { background: var(--border); }
   .job .k { grid-column: 2; font-family: var(--mono); font-size: 12px; color: var(--green); }
+  .job .f { grid-column: 2; font-size: 13px; color: var(--text); }
+  .job .f b { font-family: var(--mono); font-weight: 400; font-size: 12px; padding: 1px 6px; margin-right: 8px; border: 1px solid var(--border); }
+  .job .f b.s5, .job .f b.s4 { color: var(--green); border-color: var(--green); }
+  .job .f b.s3 { color: var(--amber); border-color: var(--amber); }
+  .job .f b.s0 { color: var(--red); border-color: var(--red); }
+  .job .gap { grid-column: 2; font-size: 12px; color: var(--soft); }
   .more { align-self: center; }
 </style>
 </head>
@@ -199,6 +205,7 @@
       return j.verdict;
     }
     function score(j) { return Array.isArray(j.skills) ? j.skills.length : 0; }
+    function fitScore(j) { return typeof j.fit_score === 'number' ? j.fit_score : -1; }  // not scored yet: after scored ones
     function norm(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
     function money(j) {
       var lo = j.salary_min, hi = j.salary_max;
@@ -222,6 +229,16 @@
       var m = el('span', 'm', meta);
       if (others.length) m.title = [j].concat(others).map(function (o) { return o.location; }).join(', ');
       li.appendChild(m);
+      if (j.fit) {
+        var f = el('span', 'f');
+        var badge = el('b', 's' + j.fit_score, j.fit_score ? 'Fit ' + j.fit_score + '/5' : 'Check by hand');
+        f.appendChild(badge); f.appendChild(document.createTextNode(j.fit.why || ''));
+        li.appendChild(f);
+        var missing = (j.fit.essentials_missing || []).slice(0, 3);
+        var gap = missing.length ? 'Missing: ' + missing.join(', ') : '';
+        if (j.fit.notes && j.fit.notes.length) gap += (gap ? ' · ' : '') + j.fit.notes.join(' · ');
+        if (gap) li.appendChild(el('span', 'gap', gap));
+      }
       if (j.skills && j.skills.length) li.appendChild(el('span', 'k', j.skills.join(' · ')));
       if (j.muted) li.appendChild(el('span', 'r', j.muted));
       else if (bucket(j) === 'offtarget') li.appendChild(el('span', 'r', 'None of your skills appear in this ad'));
@@ -256,7 +273,9 @@
         return !q || [j.title, j.employer, j.location].join(' ').toLowerCase().indexOf(q) !== -1;
       });
       // Most of your skills first; the list from the API is already newest first, and sort is stable.
-      if (tab === 'keep' || tab === 'check') list.sort(function (a, b) { return score(b) - score(a); });
+      if (tab === 'keep' || tab === 'check') list.sort(function (a, b) {
+        return (fitScore(b) - fitScore(a)) || (score(b) - score(a));
+      });
       // The same title from the same employer in many cities is one row.
       var groups = [], seen = {};
       list.forEach(function (j) {
