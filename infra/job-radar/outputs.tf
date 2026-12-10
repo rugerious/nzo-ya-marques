@@ -9,3 +9,7 @@ output "table_arn" {
 output "function_name" {
   value = aws_lambda_function.radar.function_name
 }
+
+output "fit_function_name" {
+  value = aws_lambda_function.fit.function_name
+}
