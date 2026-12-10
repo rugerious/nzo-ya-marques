@@ -42,6 +42,8 @@
   nav .links { display: flex; align-items: center; gap: 2px; }
   nav a:hover { color: var(--ink); }
   nav a[aria-current] { color: var(--amber); box-shadow: inset 0 -1px 0 var(--amber); }
+  nav .nav-private { margin-left: 10px; border-left: 1px solid var(--border); padding-left: 18px; }
+  nav .nav-private.in { color: var(--amber); }
 
   /* Kuribotas puzzle: KUR_S / BOTIA solves once to KURI_ / BOTAS and stays solved */
   .kb { position: relative; display: block; width: 88px; height: 34px; margin-left: 10px; }
@@ -148,8 +150,6 @@
   footer { border-top: 1px solid var(--border); background: var(--bg2); padding: 32px 52px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
   footer b { font-family: var(--display); font-weight: 400; font-size: 20px; letter-spacing: .1em; }
   footer span { font-family: var(--mono); font-size: 11px; color: var(--soft); }
-  footer .foot-link { font-family: var(--mono); font-size: 11px; color: var(--soft); text-decoration: none; }
-  footer .foot-link:hover { color: var(--amber); }
 
   @media (max-width: 860px) {
     .bar { padding: 14px 20px; }
@@ -161,6 +161,7 @@
     .bar { position: relative; }
     nav .kb { position: absolute; right: 20px; top: 16px; margin: 0; }
     nav .links { margin-left: -8px; }
+    nav .nav-private { order: -1; margin: 0 8px 0 0; padding-left: 8px; padding-right: 14px; border-left: 0; border-right: 1px solid var(--border); }
     .hero-in { padding: 40px 20px 36px; }
     main { padding: 28px 20px 64px; gap: 28px; }
     .summary { padding: 22px 20px; }
@@ -282,6 +283,7 @@
         <a href="#built">Projects</a>
         <a href="#journey">Experience</a>
         <a href="#contact">Contact</a>
+        <a href="/private/" class="nav-private" id="nav-private" rel="nofollow">Sign in</a>
       </div>
       <span class="kb" role="img" aria-label="Kuribotas">
         <span class="c t0 x0">K</span><span class="c t0 x1">U</span><span class="c t0 x2">R</span><span class="a t0 x4 ms">S</span>
@@ -619,10 +621,20 @@
 <footer>
   <b>NZO YA MARQUES</b>
   <span id="generated">Updated every 3 hours · headlines linked to the original</span>
-  <a class="foot-link" href="/private/" rel="nofollow">Sign in</a>
 </footer>
 
 <script>
+  // Header: "Sign in" becomes "Private" while a session from /private/ is still valid.
+  (function () {
+    try {
+      var t = localStorage.getItem('id_token');
+      var c = t && JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+      if (c && c.exp * 1000 > Date.now()) {
+        var a = document.getElementById('nav-private');
+        a.textContent = 'Private'; a.classList.add('in');
+      }
+    } catch (e) { /* no storage or a broken token: keep "Sign in" */ }
+  })();
   // Header links: mark the section the reader is in.
   (function () {
     if (!('IntersectionObserver' in window)) return;

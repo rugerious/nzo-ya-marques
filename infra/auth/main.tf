@@ -129,9 +129,10 @@ resource "aws_cognito_identity_provider" "google" {
     token_url                     = "https://www.googleapis.com/oauth2/v4/token"
   }
 
+  # "name" is not mapped on purpose: Google would overwrite it on every sign-in,
+  # and the house calls its owner Rogério (set once on the user, see README).
   attribute_mapping = {
     email    = "email"
-    name     = "name"
     username = "sub"
   }
 }

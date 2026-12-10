@@ -59,7 +59,8 @@
     redirect: location.origin + '/private/'
   };
   var $ = function (id) { return document.getElementById(id); };
-  var store = window.sessionStorage;
+  var store = window.sessionStorage;   // PKCE values: one tab, one sign-in
+  var keep = window.localStorage;      // ID token: shared by your tabs, gone after 1 hour
 
   function status(text, kind) {
     var s = $('status'); s.textContent = text; s.className = 'status' + (kind ? ' ' + kind : '');
@@ -74,9 +75,9 @@
     catch (e) { return null; }
   }
   function validToken() {
-    var t = store.getItem('id_token'), c = t && claims(t);
+    var t = keep.getItem('id_token'), c = t && claims(t);
     if (c && c.exp * 1000 > Date.now() + 30000) return t;
-    store.removeItem('id_token');
+    keep.removeItem('id_token');
     return null;
   }
 
@@ -95,7 +96,7 @@
   }
 
   function signOut() {
-    store.clear();
+    store.clear(); keep.removeItem('id_token');
     var q = new URLSearchParams({ client_id: CFG.clientId, logout_uri: CFG.redirect });
     location.assign(CFG.domain + '/logout?' + q);
   }
@@ -122,7 +123,7 @@
     }).then(function (r) {
       if (!r.ok) throw new Error('Sign-in failed (' + r.status + '). Please try again.');
       return r.json();
-    }).then(function (t) { store.setItem('id_token', t.id_token); });
+    }).then(function (t) { keep.setItem('id_token', t.id_token); });
   }
 
   function loadMe() {
@@ -130,7 +131,7 @@
     if (!token) return showSignedOut('You are not signed in.');
     status('Checking your session…');
     fetch('/api/me', { headers: { Authorization: 'Bearer ' + token } }).then(function (r) {
-      if (r.status === 401 || r.status === 403) { store.removeItem('id_token'); throw new Error('Your session has ended. Please sign in again.'); }
+      if (r.status === 401 || r.status === 403) { keep.removeItem('id_token'); throw new Error('Your session has ended. Please sign in again.'); }
       if (!r.ok) throw new Error('The private API did not answer (' + r.status + ').');
       return r.json();
     }).then(function (me) {
