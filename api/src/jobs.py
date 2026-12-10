@@ -4,6 +4,10 @@ GET  /api/jobs                              every job the radar has stored, with
 POST /api/jobs/{source}/{job_id}/applied    body {"applied": true|false}: mark or unmark as applied
 POST /api/mute                              body {"employer": "...", "muted": true|false}
 
+Relevance: the skills are the keywords of the radar's own search list (SSM, private).
+Each job gets the skills its title and description actually mention; a job that
+mentions none is "off target". Like muting, this happens on read.
+
 Muting happens when jobs are read, not when they are stored: nothing is deleted,
 and a mute or unmute shows up on the next page load. The muted employers live in
 the radar's own table (item meta#mute), never in this public repo.
@@ -21,6 +25,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from me import groups_from
+
+_terms_cache: dict[str, list[tuple[str, re.Pattern]]] = {}
 
 LIST_FIELDS = ["pk", "source", "title", "employer", "location", "salary_min", "salary_max", "url",
                "posted", "expires", "verdict", "reasons", "status", "applied_at", "first_seen", "layers"]
@@ -82,8 +88,40 @@ def mute_reason(job: dict, employers: set[str]) -> str | None:
     return None
 
 
-def list_jobs(table) -> list[dict]:
-    fields = LIST_FIELDS + ["employers"]  # "employers" only exists on the meta#mute item
+def skill_terms(config: dict) -> list[tuple[str, re.Pattern]]:
+    """One pattern per search keyword phrase, matched as whole words, any case."""
+    seen, terms = set(), []
+    for s in config.get("searches", []):
+        phrase = " ".join(str(s.get("keywords", "")).split())
+        if phrase and phrase.lower() not in seen:
+            seen.add(phrase.lower())
+            words = r"\s+".join(re.escape(w) for w in phrase.split())
+            terms.append((phrase, re.compile(rf"(?<![\w-]){words}(?![\w-])", re.IGNORECASE)))
+    return terms
+
+
+def load_terms(ssm=None) -> list[tuple[str, re.Pattern]]:
+    """Skill terms from the search list in SSM; empty (relevance off) if it cannot be read."""
+    if "terms" not in _terms_cache:
+        try:
+            if ssm is None:
+                import boto3
+                ssm = boto3.client("ssm")
+            raw = ssm.get_parameter(Name=os.environ["SEARCHES_PARAM"])["Parameter"]["Value"]
+            _terms_cache["terms"] = skill_terms(json.loads(raw))
+        except Exception as exc:  # relevance is a nicety: never break the list over it
+            print(f"relevance off: {exc}")
+            return []
+    return _terms_cache["terms"]
+
+
+def skills_in(text: str, terms) -> list[str]:
+    return [phrase for phrase, rx in terms if rx.search(text)]
+
+
+def list_jobs(table, terms=None) -> list[dict]:
+    terms = terms or []
+    fields = LIST_FIELDS + ["employers"] + (["description"] if terms else [])  # "employers": meta#mute only
     names = {f"#f{i}": f for i, f in enumerate(fields)}
     kwargs = {"ProjectionExpression": ", ".join(names), "ExpressionAttributeNames": names}
     jobs, employers = [], set()
@@ -94,7 +132,10 @@ def list_jobs(table) -> list[dict]:
             if pk == MUTE_PK:
                 employers = {norm(e) for e in it.get("employers", [])}
             elif not pk.startswith("meta#"):
-                jobs.append(shape(it))
+                job = shape(it)
+                if terms:
+                    job["skills"] = skills_in(f"{it.get('title', '')}\n{it.get('description', '')}", terms)
+                jobs.append(job)
         if "LastEvaluatedKey" not in page:
             break
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
@@ -142,7 +183,7 @@ def route(event: dict, table, now: datetime | None = None) -> dict:
     params = event.get("pathParameters") or {}
 
     if method == "GET" and not params:
-        return response(200, {"jobs": list_jobs(table)})
+        return response(200, {"jobs": list_jobs(table, load_terms())})
 
     if method == "POST" and event.get("rawPath", "").rstrip("/").endswith("/api/mute"):
         try:
