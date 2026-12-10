@@ -148,6 +148,8 @@
   footer { border-top: 1px solid var(--border); background: var(--bg2); padding: 32px 52px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
   footer b { font-family: var(--display); font-weight: 400; font-size: 20px; letter-spacing: .1em; }
   footer span { font-family: var(--mono); font-size: 11px; color: var(--soft); }
+  footer .foot-link { font-family: var(--mono); font-size: 11px; color: var(--soft); text-decoration: none; }
+  footer .foot-link:hover { color: var(--amber); }
 
   @media (max-width: 860px) {
     .bar { padding: 14px 20px; }
@@ -617,6 +619,7 @@
 <footer>
   <b>NZO YA MARQUES</b>
   <span id="generated">Updated every 3 hours · headlines linked to the original</span>
+  <a class="foot-link" href="/private/" rel="nofollow">Sign in</a>
 </footer>
 
 <script>

@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Private · Nzo ya Marques</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:wght@400&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #080a0f; --bg2: #0d1117; --border: #1e2d40;
+    --ink: #e8e4dc; --text: #c9d3dc; --soft: #8aa0b4;
+    --amber: #f5a623; --green: #2dce7a; --red: #ff6b5b;
+    --mono: 'DM Mono', monospace; --display: 'Bebas Neue', sans-serif;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: 'DM Sans', sans-serif; font-size: 16px; line-height: 1.6; min-height: 100vh; display: flex; flex-direction: column; }
+  header { border-bottom: 1px solid var(--border); padding: 18px 28px; }
+  header a { font-family: var(--display); font-size: 22px; letter-spacing: .08em; color: var(--ink); text-decoration: none; }
+  header a span { color: var(--amber); }
+  main { flex: 1; width: 100%; max-width: 560px; margin: 0 auto; padding: 72px 24px; display: flex; flex-direction: column; gap: 20px; }
+  h1 { font-family: var(--display); font-weight: 400; font-size: 52px; line-height: 1; letter-spacing: .02em; }
+  p { color: var(--text); }
+  .status { font-family: var(--mono); font-size: 13px; color: var(--soft); }
+  .status.ok { color: var(--green); }
+  .status.err { color: var(--red); }
+  .who { border: 1px solid var(--border); background: var(--bg2); padding: 20px 22px; display: flex; flex-direction: column; gap: 6px; }
+  .who b { font-weight: 600; font-size: 20px; }
+  .who small { font-family: var(--mono); font-size: 13px; color: var(--soft); }
+  .btn { align-self: flex-start; font: inherit; font-size: 15px; font-weight: 500; padding: 12px 24px; border: 1px solid var(--amber); background: var(--amber); color: #000; cursor: pointer; }
+  .btn.quiet { background: transparent; color: var(--text); border-color: var(--border); }
+  .btn:hover { filter: brightness(1.08); }
+  .btn:focus-visible, a:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><a href="/">NZO <span>YA</span> MARQUES</a></header>
+<main>
+  <h1>Private</h1>
+  <p id="intro">This part of the house is for invited people only.</p>
+  <p class="status" id="status" role="status">Checking your session…</p>
+  <div class="who" id="who" hidden>
+    <b id="who-name"></b>
+    <small id="who-email"></small>
+    <small id="who-groups"></small>
+  </div>
+  <button class="btn" id="sign-in" type="button" hidden>Sign in with Google</button>
+  <button class="btn quiet" id="sign-out" type="button" hidden>Sign out</button>
+</main>
+<script>
+(function () {
+  // The client ID of a browser app is public by design; the secret-free flow is code + PKCE.
+  var CFG = {
+    domain: 'https://nzoyamarques.auth.eu-west-2.amazoncognito.com',
+    clientId: '61sdh58h2b5d4e43sq2ejpfamd',
+    redirect: location.origin + '/private/'
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var store = window.sessionStorage;
+
+  function status(text, kind) {
+    var s = $('status'); s.textContent = text; s.className = 'status' + (kind ? ' ' + kind : '');
+  }
+  function b64url(bytes) {
+    var s = ''; bytes.forEach(function (b) { s += String.fromCharCode(b); });
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function random() { return b64url(crypto.getRandomValues(new Uint8Array(32))); }
+  function claims(token) {
+    try { return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); }
+    catch (e) { return null; }
+  }
+  function validToken() {
+    var t = store.getItem('id_token'), c = t && claims(t);
+    if (c && c.exp * 1000 > Date.now() + 30000) return t;
+    store.removeItem('id_token');
+    return null;
+  }
+
+  function signIn() {
+    var verifier = random(), state = random();
+    store.setItem('pkce_verifier', verifier);
+    store.setItem('pkce_state', state);
+    crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)).then(function (hash) {
+      var q = new URLSearchParams({
+        client_id: CFG.clientId, response_type: 'code', scope: 'openid email profile',
+        redirect_uri: CFG.redirect, identity_provider: 'Google', state: state,
+        code_challenge: b64url(new Uint8Array(hash)), code_challenge_method: 'S256'
+      });
+      location.assign(CFG.domain + '/oauth2/authorize?' + q);
+    });
+  }
+
+  function signOut() {
+    store.clear();
+    var q = new URLSearchParams({ client_id: CFG.clientId, logout_uri: CFG.redirect });
+    location.assign(CFG.domain + '/logout?' + q);
+  }
+
+  function showSignedOut(text, kind) {
+    status(text, kind);
+    $('who').hidden = true; $('sign-out').hidden = true; $('sign-in').hidden = false;
+  }
+
+  function exchange(code, state) {
+    var expected = store.getItem('pkce_state'), verifier = store.getItem('pkce_verifier');
+    store.removeItem('pkce_state'); store.removeItem('pkce_verifier');
+    history.replaceState(null, '', '/private/');
+    if (!expected || state !== expected || !verifier) {
+      return Promise.reject(new Error('Sign-in could not be verified. Please try again.'));
+    }
+    return fetch(CFG.domain + '/oauth2/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code', client_id: CFG.clientId,
+        code: code, redirect_uri: CFG.redirect, code_verifier: verifier
+      })
+    }).then(function (r) {
+      if (!r.ok) throw new Error('Sign-in failed (' + r.status + '). Please try again.');
+      return r.json();
+    }).then(function (t) { store.setItem('id_token', t.id_token); });
+  }
+
+  function loadMe() {
+    var token = validToken();
+    if (!token) return showSignedOut('You are not signed in.');
+    status('Checking your session…');
+    fetch('/api/me', { headers: { Authorization: 'Bearer ' + token } }).then(function (r) {
+      if (r.status === 401 || r.status === 403) { store.removeItem('id_token'); throw new Error('Your session has ended. Please sign in again.'); }
+      if (!r.ok) throw new Error('The private API did not answer (' + r.status + ').');
+      return r.json();
+    }).then(function (me) {
+      status('Signed in', 'ok');
+      $('who-name').textContent = 'Signed in as ' + me.name;
+      $('who-email').textContent = me.email;
+      $('who-groups').textContent = me.groups.length ? 'Groups: ' + me.groups.join(', ') : 'No groups yet';
+      $('intro').hidden = true;
+      $('who').hidden = false; $('sign-out').hidden = false; $('sign-in').hidden = true;
+    }).catch(function (e) { showSignedOut(e.message, 'err'); });
+  }
+
+  $('sign-in').addEventListener('click', signIn);
+  $('sign-out').addEventListener('click', signOut);
+
+  var params = new URLSearchParams(location.search);
+  if (params.get('error')) {
+    history.replaceState(null, '', '/private/');
+    showSignedOut(params.get('error_description') || params.get('error'), 'err');
+  } else if (params.get('code')) {
+    status('Signing you in…');
+    exchange(params.get('code'), params.get('state')).then(loadMe)
+      .catch(function (e) { showSignedOut(e.message, 'err'); });
+  } else {
+    loadMe();
+  }
+})();
+</script>
+</body>
+</html>
