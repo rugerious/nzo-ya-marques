@@ -116,3 +116,77 @@ resource "aws_lambda_permission" "api" {
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.private.execution_arn}/*/*/api/me"
 }
+
+# ---------- job radar (owner only; the group check lives in the code) ----------
+
+resource "aws_cloudwatch_log_group" "jobs" {
+  name              = "/aws/lambda/${var.name_prefix}-api-jobs"
+  retention_in_days = 14
+}
+
+resource "aws_iam_role" "jobs" {
+  name               = "${var.name_prefix}-api-jobs"
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+}
+
+data "aws_iam_policy_document" "jobs" {
+  statement {
+    sid       = "Logs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.jobs.arn}:*"]
+  }
+  statement {
+    sid       = "ReadJobsAndMarkApplied"
+    actions   = ["dynamodb:Scan", "dynamodb:UpdateItem"]
+    resources = [var.jobs_table_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "jobs" {
+  role   = aws_iam_role.jobs.id
+  policy = data.aws_iam_policy_document.jobs.json
+}
+
+resource "aws_lambda_function" "jobs" {
+  function_name    = "${var.name_prefix}-api-jobs"
+  role             = aws_iam_role.jobs.arn
+  runtime          = "python3.13"
+  handler          = "jobs.handler"
+  filename         = data.archive_file.api.output_path
+  source_code_hash = data.archive_file.api.output_base64sha256
+  timeout          = 10
+  memory_size      = 256
+
+  environment {
+    variables = {
+      TABLE_NAME = var.jobs_table_name
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.jobs]
+}
+
+resource "aws_apigatewayv2_integration" "jobs" {
+  api_id                 = aws_apigatewayv2_api.private.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.jobs.invoke_arn
+  payload_format_version = "2.0"
+}
+
+resource "aws_apigatewayv2_route" "jobs" {
+  for_each = toset(["GET /api/jobs", "POST /api/jobs/{source}/{job_id}/applied"])
+
+  api_id             = aws_apigatewayv2_api.private.id
+  route_key          = each.value
+  target             = "integrations/${aws_apigatewayv2_integration.jobs.id}"
+  authorization_type = "JWT"
+  authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
+}
+
+resource "aws_lambda_permission" "api_jobs" {
+  statement_id  = "AllowApiGatewayInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.jobs.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.private.execution_arn}/*/*/api/jobs*"
+}

@@ -34,6 +34,25 @@
   .btn:hover { filter: brightness(1.08); }
   .btn:focus-visible, a:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
   [hidden] { display: none !important; }
+  main.wide { max-width: 980px; }
+  .radar { display: flex; flex-direction: column; gap: 16px; margin-top: 28px; }
+  .radar h2 { font-family: var(--display); font-weight: 400; font-size: 36px; letter-spacing: .02em; }
+  .radar .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .tab { font: inherit; font-size: 14px; padding: 8px 14px; background: transparent; color: var(--soft); border: 1px solid var(--border); cursor: pointer; }
+  .tab[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); }
+  .tab .n { font-family: var(--mono); font-size: 12px; margin-left: 6px; color: var(--soft); }
+  .search { flex: 1; min-width: 180px; font: inherit; font-size: 14px; padding: 8px 12px; background: var(--bg2); color: var(--ink); border: 1px solid var(--border); }
+  .jobs { list-style: none; border-top: 1px solid var(--border); }
+  .job { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 4px 14px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+  .job .v { width: 10px; height: 10px; border-radius: 50%; margin-top: 8px; }
+  .v.keep { background: var(--green); } .v.check { background: var(--amber); } .v.exclude { background: var(--red); } .v.applied { background: var(--soft); }
+  .job a.t { color: var(--ink); font-weight: 500; text-decoration: none; }
+  .job a.t:hover { text-decoration: underline; }
+  .job .m { grid-column: 2; font-family: var(--mono); font-size: 12px; color: var(--soft); }
+  .job .r { grid-column: 2; font-size: 13px; color: var(--text); }
+  .job .act { grid-column: 3; grid-row: 1 / span 3; align-self: start; font: inherit; font-size: 13px; padding: 6px 12px; background: transparent; color: var(--text); border: 1px solid var(--border); cursor: pointer; white-space: nowrap; }
+  .job .act.done { color: var(--green); border-color: var(--green); }
+  .more { align-self: center; }
 </style>
 </head>
 <body>
@@ -49,6 +68,20 @@
   </div>
   <button class="btn" id="sign-in" type="button" hidden>Sign in with Google</button>
   <button class="btn quiet" id="sign-out" type="button" hidden>Sign out</button>
+
+  <section class="radar" id="radar" hidden aria-labelledby="radar-title">
+    <h2 id="radar-title">Job radar</h2>
+    <p class="status" id="radar-status">Loading jobs…</p>
+    <div class="bar" role="group" aria-label="Filter by verdict">
+      <button class="tab" type="button" data-tab="keep" aria-pressed="true">Keep<span class="n" id="n-keep"></span></button>
+      <button class="tab" type="button" data-tab="check" aria-pressed="false">Check<span class="n" id="n-check"></span></button>
+      <button class="tab" type="button" data-tab="exclude" aria-pressed="false">Excluded<span class="n" id="n-exclude"></span></button>
+      <button class="tab" type="button" data-tab="applied" aria-pressed="false">Applied<span class="n" id="n-applied"></span></button>
+      <input class="search" id="radar-search" type="search" placeholder="Filter by title, employer or place" aria-label="Filter jobs">
+    </div>
+    <ul class="jobs" id="jobs"></ul>
+    <button class="btn quiet more" id="more" type="button" hidden>Show more</button>
+  </section>
 </main>
 <script>
 (function () {
@@ -141,8 +174,100 @@
       $('who-groups').textContent = me.groups.length ? 'Groups: ' + me.groups.join(', ') : 'No groups yet';
       $('intro').hidden = true;
       $('who').hidden = false; $('sign-out').hidden = false; $('sign-in').hidden = true;
+      if (me.groups.indexOf('owner') !== -1) radar.load(token);
     }).catch(function (e) { showSignedOut(e.message, 'err'); });
   }
+
+  // ---------- job radar (owner only; the API checks the group too) ----------
+  var radar = (function () {
+    var all = [], tab = 'keep', shown = 50, token = null;
+    var PAGE = 50;
+
+    function bucket(j) { return j.status === 'applied' ? 'applied' : (j.status === 'expired' ? 'expired' : j.verdict); }
+    function money(j) {
+      var lo = j.salary_min, hi = j.salary_max;
+      function k(n) { return '£' + Math.round(n / 1000) + 'k'; }
+      if (lo && hi && lo !== hi) return k(lo) + '–' + k(hi);
+      return lo || hi ? k(lo || hi) : '';
+    }
+    function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+    function row(j) {
+      var li = el('li', 'job');
+      var dot = el('span', 'v ' + bucket(j)); dot.setAttribute('aria-hidden', 'true'); li.appendChild(dot);
+      var a = el('a', 't', j.title || '(untitled)');
+      if (/^https:\/\//.test(j.url || '')) { a.href = j.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+      li.appendChild(a);
+      var meta = [j.employer, j.location, money(j), j.posted ? 'posted ' + j.posted : '', j.source]
+        .filter(Boolean).join(' · ');
+      if (j.status === 'applied' && j.applied_at) meta += ' · applied ' + j.applied_at.slice(0, 10);
+      li.appendChild(el('span', 'm', meta));
+      if (j.verdict !== 'keep' && j.reasons && j.reasons.length) li.appendChild(el('span', 'r', j.reasons[0]));
+      var b = el('button', 'act' + (j.status === 'applied' ? ' done' : ''), j.status === 'applied' ? 'Applied ✓' : 'Mark applied');
+      b.type = 'button';
+      b.addEventListener('click', function () { toggle(j, b); });
+      li.appendChild(b);
+      return li;
+    }
+
+    function render() {
+      var q = $('radar-search').value.trim().toLowerCase();
+      var counts = { keep: 0, check: 0, exclude: 0, applied: 0 };
+      all.forEach(function (j) { var k = bucket(j); if (k in counts) counts[k]++; });
+      Object.keys(counts).forEach(function (k) { $('n-' + k).textContent = counts[k]; });
+      var list = all.filter(function (j) {
+        if (bucket(j) !== tab) return false;
+        return !q || [j.title, j.employer, j.location].join(' ').toLowerCase().indexOf(q) !== -1;
+      });
+      var ul = $('jobs'); ul.textContent = '';
+      list.slice(0, shown).forEach(function (j) { ul.appendChild(row(j)); });
+      $('more').hidden = list.length <= shown;
+      $('radar-status').textContent = list.length ? list.length + ' jobs' : 'Nothing here.';
+      $('radar-status').className = 'status';
+    }
+
+    function toggle(j, b) {
+      var want = j.status !== 'applied';
+      b.disabled = true;
+      fetch('/api/jobs/' + encodeURIComponent(j.source) + '/' + encodeURIComponent(j.id) + '/applied', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ applied: want })
+      }).then(function (r) {
+        if (!r.ok) throw new Error('Could not save (' + r.status + ').');
+        return r.json();
+      }).then(function (res) {
+        Object.assign(j, { status: res.job.status, applied_at: res.job.applied_at });
+        if (!res.job.applied_at) delete j.applied_at;
+        render();
+      }).catch(function (e) {
+        b.disabled = false;
+        $('radar-status').textContent = e.message; $('radar-status').className = 'status err';
+      });
+    }
+
+    document.querySelectorAll('.tab').forEach(function (t) {
+      t.addEventListener('click', function () {
+        tab = t.getAttribute('data-tab'); shown = PAGE;
+        document.querySelectorAll('.tab').forEach(function (o) { o.setAttribute('aria-pressed', String(o === t)); });
+        render();
+      });
+    });
+    $('radar-search').addEventListener('input', function () { shown = PAGE; render(); });
+    $('more').addEventListener('click', function () { shown += PAGE; render(); });
+
+    return {
+      load: function (t) {
+        token = t;
+        $('radar').hidden = false; document.querySelector('main').classList.add('wide');
+        fetch('/api/jobs', { headers: { Authorization: 'Bearer ' + token } }).then(function (r) {
+          if (!r.ok) throw new Error('The job radar did not answer (' + r.status + ').');
+          return r.json();
+        }).then(function (data) { all = data.jobs || []; render(); })
+          .catch(function (e) { $('radar-status').textContent = e.message; $('radar-status').className = 'status err'; });
+      }
+    };
+  })();
 
   $('sign-in').addEventListener('click', signIn);
   $('sign-out').addEventListener('click', signOut);

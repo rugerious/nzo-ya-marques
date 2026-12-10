@@ -26,3 +26,9 @@ variable "schedule" {
   type        = string
   default     = "rate(3 hours)"
 }
+
+variable "adzuna_keys_param" {
+  description = "SSM SecureString with {\"app_id\", \"app_key\"} for Adzuna (created by hand; optional, Reed runs alone without it)."
+  type        = string
+  default     = "/nzo/job-radar/adzuna-keys"
+}

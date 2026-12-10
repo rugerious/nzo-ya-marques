@@ -68,9 +68,10 @@ resource "aws_lambda_function" "radar" {
 
   environment {
     variables = {
-      TABLE_NAME     = aws_dynamodb_table.jobs.name
-      REED_KEY_PARAM = var.reed_key_param
-      SEARCHES_PARAM = var.searches_param
+      TABLE_NAME        = aws_dynamodb_table.jobs.name
+      REED_KEY_PARAM    = var.reed_key_param
+      SEARCHES_PARAM    = var.searches_param
+      ADZUNA_KEYS_PARAM = var.adzuna_keys_param
     }
   }
 
@@ -108,7 +109,7 @@ data "aws_iam_policy_document" "lambda" {
   statement {
     sid       = "Params"
     actions   = ["ssm:GetParameter"]
-    resources = ["${local.param_arn}${var.reed_key_param}", "${local.param_arn}${var.searches_param}"]
+    resources = ["${local.param_arn}${var.reed_key_param}", "${local.param_arn}${var.searches_param}", "${local.param_arn}${var.adzuna_keys_param}"]
   }
   # SecureString uses the AWS-managed SSM key by default; decrypt only via SSM.
   statement {

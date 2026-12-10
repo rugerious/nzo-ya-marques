@@ -1,0 +1,130 @@
+"""Private job radar API (owner only).
+
+GET  /api/jobs                              every job the radar has stored, without descriptions
+POST /api/jobs/{source}/{job_id}/applied    body {"applied": true|false}: mark or unmark as applied
+
+API Gateway's JWT authorizer has already verified the Cognito ID token. This
+code adds the second check: only the "owner" group may see or change jobs.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from me import groups_from
+
+LIST_FIELDS = ["pk", "source", "title", "employer", "location", "salary_min", "salary_max", "url",
+               "posted", "expires", "verdict", "reasons", "status", "applied_at", "first_seen", "layers"]
+SOURCES = {"reed", "adzuna"}
+JOB_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+
+# ---------- helpers ----------
+
+def response(status: int, body) -> dict:
+    return {
+        "statusCode": status,
+        "headers": {"content-type": "application/json", "cache-control": "no-store"},
+        "body": json.dumps(body, default=_plain),
+    }
+
+
+def _plain(value):
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, set):
+        return sorted(value)
+    raise TypeError(f"not JSON serialisable: {type(value)}")
+
+
+def claims_of(event: dict) -> dict:
+    return (event.get("requestContext", {}).get("authorizer", {}).get("jwt", {}).get("claims")) or {}
+
+
+def is_owner(event: dict) -> bool:
+    claims = claims_of(event)
+    return bool(claims.get("sub")) and "owner" in groups_from(claims.get("cognito:groups"))
+
+
+def shape(item: dict) -> dict:
+    """What the private page needs for one job; the long description stays in the table."""
+    out = {k: item[k] for k in LIST_FIELDS if k in item}
+    out["source"] = out.get("source") or out.get("pk", "").split("#", 1)[0]
+    out["id"] = out.get("pk", "").split("#", 1)[-1]
+    return out
+
+
+# ---------- the two operations (table injected, so they test without AWS) ----------
+
+def list_jobs(table) -> list[dict]:
+    names = {f"#f{i}": f for i, f in enumerate(LIST_FIELDS)}
+    kwargs = {"ProjectionExpression": ", ".join(names), "ExpressionAttributeNames": names}
+    jobs = []
+    while True:
+        page = table.scan(**kwargs)
+        jobs.extend(shape(it) for it in page.get("Items", []) if not it.get("pk", "").startswith("meta#"))
+        if "LastEvaluatedKey" not in page:
+            break
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    jobs.sort(key=lambda j: (j.get("posted") or j.get("first_seen") or ""), reverse=True)
+    return jobs
+
+
+def set_applied(table, source: str, job_id: str, applied: bool, now: datetime) -> dict:
+    key = {"pk": f"{source}#{job_id}"}
+    if applied:
+        update = {"UpdateExpression": "SET #st = :applied, applied_at = :at",
+                  "ExpressionAttributeValues": {":applied": "applied", ":at": now.isoformat()}}
+    else:
+        update = {"UpdateExpression": "SET #st = :open REMOVE applied_at",
+                  "ExpressionAttributeValues": {":open": "open"}}
+    result = table.update_item(
+        Key=key,
+        ConditionExpression="attribute_exists(pk)",  # never create a job out of thin air
+        ExpressionAttributeNames={"#st": "status"},
+        ReturnValues="ALL_NEW",
+        **update,
+    )
+    return shape(result["Attributes"])
+
+
+# ---------- Lambda ----------
+
+def route(event: dict, table, now: datetime | None = None) -> dict:
+    if not is_owner(event):
+        return response(403, {"message": "Only the owner can see the job radar."})
+    method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
+    params = event.get("pathParameters") or {}
+
+    if method == "GET" and not params:
+        return response(200, {"jobs": list_jobs(table)})
+
+    if method == "POST":
+        source, job_id = params.get("source", ""), params.get("job_id", "")
+        if source not in SOURCES or not JOB_ID.match(job_id):
+            return response(400, {"message": "Unknown job."})
+        try:
+            body = json.loads(event.get("body") or "{}")
+        except json.JSONDecodeError:
+            return response(400, {"message": "Body must be JSON."})
+        if not isinstance(body.get("applied"), bool):
+            return response(400, {"message": 'Send {"applied": true} or {"applied": false}.'})
+        try:
+            job = set_applied(table, source, job_id, body["applied"], now or datetime.now(timezone.utc))
+        except Exception as exc:  # ConditionalCheckFailed when the job does not exist
+            if "ConditionalCheckFailed" in type(exc).__name__ or "ConditionalCheckFailed" in str(exc):
+                return response(404, {"message": "Job not found."})
+            raise
+        return response(200, {"job": job})
+
+    return response(405, {"message": "Method not allowed."})
+
+
+def handler(event, context):
+    import boto3
+    table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
+    return route(event, table)

@@ -91,7 +91,7 @@ resource "aws_cloudfront_distribution" "site" {
     path_pattern               = "/api/*"
     target_origin_id           = "api"
     viewer_protocol_policy     = "https-only"
-    allowed_methods            = ["GET", "HEAD", "OPTIONS"]
+    allowed_methods            = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"] # CloudFront takes all or read-only; the API decides
     cached_methods             = ["GET", "HEAD"]
     compress                   = true
     cache_policy_id            = data.aws_cloudfront_cache_policy.disabled.id
