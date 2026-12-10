@@ -162,8 +162,8 @@ resource "aws_lambda_function" "jobs" {
   handler          = "jobs.handler"
   filename         = data.archive_file.api.output_path
   source_code_hash = data.archive_file.api.output_base64sha256
-  timeout          = 10
-  memory_size      = 256
+  timeout          = 28   # API Gateway gives up at 30 s
+  memory_size      = 1024 # Lambda CPU grows with memory: the list reads ~900 ads each time
 
   environment {
     variables = {
