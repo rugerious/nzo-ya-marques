@@ -18,3 +18,13 @@ variable "audience" {
   description = "Cognito app client ID the ID token must be issued for (JWT aud)."
   type        = string
 }
+
+variable "jobs_table_name" {
+  description = "DynamoDB table the job radar writes to."
+  type        = string
+}
+
+variable "jobs_table_arn" {
+  description = "ARN of the job radar table (read, and the applied flag)."
+  type        = string
+}

@@ -54,3 +54,28 @@ python3 -m unittest discover -s tests -v
    ```bash
    aws lambda invoke --function-name nzo-job-radar /dev/stdout
    ```
+
+## Adzuna (second source, optional)
+
+Adzuna aggregates thousands of boards and employer sites, but its API shares only a snippet of each ad. So:
+
+- it runs **once a day** (one page per search, a pause between calls), to stay inside the free key's limits;
+- a snippet with no blocking signal becomes **check**, never keep: open the ad before applying;
+- jobs that appear on both Reed and Adzuna show up twice, on purpose.
+
+Turn it on by storing the keys (from developer.adzuna.com) in SSM; without them the radar runs on Reed alone:
+
+```bash
+read -r -p "Adzuna app_id: " AID && read -rs -p "Adzuna app_key: " AKEY && echo && aws ssm put-parameter --name /nzo/job-radar/adzuna-keys --type SecureString --value "{\"app_id\":\"$AID\",\"app_key\":\"$AKEY\"}" --overwrite && unset AID AKEY
+```
+
+## Measuring the sieve
+
+`tools/sieve_check.py` draws a sample of real postings (mostly keep, because a false keep is the costly mistake), and scores your own reading against the sieve:
+
+```bash
+aws dynamodb scan --table-name nzo-job-radar-jobs --output json > /tmp/scan.json
+python3 job-radar/tools/sieve_check.py sample sieve-sample.csv < /tmp/scan.json
+# read each ad, write keep / check / exclude in the "mine" column, then:
+python3 job-radar/tools/sieve_check.py score sieve-sample.csv
+```
