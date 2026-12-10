@@ -35,8 +35,12 @@ class FakeTable:
             page["LastEvaluatedKey"] = {"pk": chunk[-1]}
         return page
 
-    def update_item(self, Key, ConditionExpression, ExpressionAttributeNames, ReturnValues,
-                    UpdateExpression, ExpressionAttributeValues):
+    def update_item(self, Key, UpdateExpression, ExpressionAttributeValues, **kw):
+        if Key["pk"] == "meta#mute":  # ADD / DELETE on a string set
+            it = self.items.setdefault("meta#mute", {"pk": "meta#mute", "employers": set()})
+            op = it["employers"].update if UpdateExpression.startswith("ADD") else it["employers"].difference_update
+            op(ExpressionAttributeValues[":e"])
+            return {}
         it = self.items.get(Key["pk"])
         if it is None:
             raise ConditionalCheckFailedException("The conditional request failed")
@@ -98,6 +102,34 @@ class ListJobs(unittest.TestCase):
         jobs.list_jobs(table)
         expr = table.scans[0]["ProjectionExpression"]
         self.assertTrue(all(p.strip().startswith("#") for p in expr.split(",")))  # "status" is a reserved word
+
+
+class Mute(unittest.TestCase):
+    def test_title_phrase_is_muted_without_any_setup(self):
+        table = FakeTable([item("reed#1", "2026-12-01", title="Trainee DevOps Engineer | No experience needed"),
+                           item("reed#2", "2026-12-02")])
+        muted = {j["id"]: j.get("muted") for j in jobs.list_jobs(table)}
+        self.assertEqual(muted, {"1": 'title says "no experience needed"', "2": None})
+
+    def test_mute_and_unmute_an_employer(self):
+        table = FakeTable([item("reed#1", "2026-12-01", employer="Qualify Nation Recruitment"),
+                           item("reed#2", "2026-12-02", employer="Acme")])
+        r = jobs.route(event("POST", body='{"employer": "  Qualify  NATION Recruitment ", "muted": true}')
+                       | {"rawPath": "/api/mute"}, table)
+        self.assertEqual(r["statusCode"], 200)
+        listed = {j["id"]: j.get("muted") for j in jobs.list_jobs(table)}
+        self.assertEqual(listed, {"1": "employer muted: Qualify Nation Recruitment", "2": None})
+        jobs.route(event("POST", body='{"employer": "Qualify Nation Recruitment", "muted": false}')
+                   | {"rawPath": "/api/mute"}, table)
+        self.assertNotIn("muted", jobs.list_jobs(table)[1])
+
+    def test_mute_needs_owner_and_valid_body(self):
+        self.assertEqual(jobs.route(event("POST", groups="[family]", body='{"employer": "x", "muted": true}')
+                                    | {"rawPath": "/api/mute"}, FakeTable([]))["statusCode"], 403)
+        for body in ['{"employer": "", "muted": true}', '{"employer": "x"}', "nope", '{"employer": "%s", "muted": true}' % ("x" * 200)]:
+            with self.subTest(body=body):
+                r = jobs.route(event("POST", body=body) | {"rawPath": "/api/mute"}, FakeTable([]))
+                self.assertEqual(r["statusCode"], 400)
 
 
 class Applied(unittest.TestCase):

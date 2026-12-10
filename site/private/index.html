@@ -50,8 +50,12 @@
   .job a.t:hover { text-decoration: underline; }
   .job .m { grid-column: 2; font-family: var(--mono); font-size: 12px; color: var(--soft); }
   .job .r { grid-column: 2; font-size: 13px; color: var(--text); }
-  .job .act { grid-column: 3; grid-row: 1 / span 3; align-self: start; font: inherit; font-size: 13px; padding: 6px 12px; background: transparent; color: var(--text); border: 1px solid var(--border); cursor: pointer; white-space: nowrap; }
+  .job .acts { grid-column: 3; grid-row: 1 / span 3; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .job .act { font: inherit; font-size: 13px; padding: 6px 12px; background: transparent; color: var(--text); border: 1px solid var(--border); cursor: pointer; white-space: nowrap; }
   .job .act.done { color: var(--green); border-color: var(--green); }
+  .job .mute { font: inherit; font-size: 12px; padding: 2px 0; background: none; border: 0; color: var(--soft); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  .job .mute:hover { color: var(--ink); }
+  .v.muted { background: var(--border); }
   .more { align-self: center; }
 </style>
 </head>
@@ -77,6 +81,7 @@
       <button class="tab" type="button" data-tab="check" aria-pressed="false">Check<span class="n" id="n-check"></span></button>
       <button class="tab" type="button" data-tab="exclude" aria-pressed="false">Excluded<span class="n" id="n-exclude"></span></button>
       <button class="tab" type="button" data-tab="applied" aria-pressed="false">Applied<span class="n" id="n-applied"></span></button>
+      <button class="tab" type="button" data-tab="muted" aria-pressed="false">Muted<span class="n" id="n-muted"></span></button>
       <input class="search" id="radar-search" type="search" placeholder="Filter by title, employer or place" aria-label="Filter jobs">
     </div>
     <ul class="jobs" id="jobs"></ul>
@@ -183,7 +188,12 @@
     var all = [], tab = 'keep', shown = 50, token = null;
     var PAGE = 50;
 
-    function bucket(j) { return j.status === 'applied' ? 'applied' : (j.status === 'expired' ? 'expired' : j.verdict); }
+    function bucket(j) {
+      if (j.status === 'applied') return 'applied';
+      if (j.status === 'expired') return 'expired';
+      return j.muted ? 'muted' : j.verdict;
+    }
+    function norm(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
     function money(j) {
       var lo = j.salary_min, hi = j.salary_max;
       function k(n) { return '£' + Math.round(n / 1000) + 'k'; }
@@ -192,37 +202,64 @@
     }
     function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
-    function row(j) {
+    function row(j, others) {
       var li = el('li', 'job');
       var dot = el('span', 'v ' + bucket(j)); dot.setAttribute('aria-hidden', 'true'); li.appendChild(dot);
       var a = el('a', 't', j.title || '(untitled)');
       if (/^https:\/\//.test(j.url || '')) { a.href = j.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
       li.appendChild(a);
-      var meta = [j.employer, j.location, money(j), j.posted ? 'posted ' + j.posted : '', j.source]
+      var place = j.location;
+      if (others.length) place += ' + ' + others.length + ' more location' + (others.length > 1 ? 's' : '');
+      var meta = [j.employer, place, money(j), j.posted ? 'posted ' + j.posted : '', j.source]
         .filter(Boolean).join(' · ');
       if (j.status === 'applied' && j.applied_at) meta += ' · applied ' + j.applied_at.slice(0, 10);
-      li.appendChild(el('span', 'm', meta));
-      if (j.verdict !== 'keep' && j.reasons && j.reasons.length) li.appendChild(el('span', 'r', j.reasons[0]));
+      var m = el('span', 'm', meta);
+      if (others.length) m.title = [j].concat(others).map(function (o) { return o.location; }).join(', ');
+      li.appendChild(m);
+      if (j.muted) li.appendChild(el('span', 'r', j.muted));
+      else if (j.verdict !== 'keep' && j.reasons && j.reasons.length) li.appendChild(el('span', 'r', j.reasons[0]));
+      var acts = el('div', 'acts');
       var b = el('button', 'act' + (j.status === 'applied' ? ' done' : ''), j.status === 'applied' ? 'Applied ✓' : 'Mark applied');
       b.type = 'button';
       b.addEventListener('click', function () { toggle(j, b); });
-      li.appendChild(b);
+      acts.appendChild(b);
+      var byEmployer = /^employer muted/.test(j.muted || '');
+      if (j.employer && (!j.muted || byEmployer)) {
+        var mb = el('button', 'mute', byEmployer ? 'Unmute employer' : 'Mute employer');
+        mb.type = 'button';
+        mb.addEventListener('click', function () { mute(j.employer, !byEmployer, mb); });
+        acts.appendChild(mb);
+      }
+      li.appendChild(acts);
       return li;
     }
 
     function render() {
       var q = $('radar-search').value.trim().toLowerCase();
-      var counts = { keep: 0, check: 0, exclude: 0, applied: 0 };
-      all.forEach(function (j) { var k = bucket(j); if (k in counts) counts[k]++; });
+      var counts = { keep: 0, check: 0, exclude: 0, applied: 0, muted: 0 };
+      var counted = {};
+      all.forEach(function (j) {  // count rows, not ads: clones in other cities are one row
+        var k = bucket(j), key = k + '|' + norm(j.title) + '|' + norm(j.employer);
+        if (k in counts && !counted[key]) { counted[key] = true; counts[k]++; }
+      });
       Object.keys(counts).forEach(function (k) { $('n-' + k).textContent = counts[k]; });
       var list = all.filter(function (j) {
         if (bucket(j) !== tab) return false;
         return !q || [j.title, j.employer, j.location].join(' ').toLowerCase().indexOf(q) !== -1;
       });
+      // The same title from the same employer in many cities is one row.
+      var groups = [], seen = {};
+      list.forEach(function (j) {
+        var key = norm(j.title) + '|' + norm(j.employer);
+        if (seen[key]) seen[key].others.push(j);
+        else { seen[key] = { job: j, others: [] }; groups.push(seen[key]); }
+      });
       var ul = $('jobs'); ul.textContent = '';
-      list.slice(0, shown).forEach(function (j) { ul.appendChild(row(j)); });
-      $('more').hidden = list.length <= shown;
-      $('radar-status').textContent = list.length ? list.length + ' jobs' : 'Nothing here.';
+      groups.slice(0, shown).forEach(function (g) { ul.appendChild(row(g.job, g.others)); });
+      $('more').hidden = groups.length <= shown;
+      $('radar-status').textContent = groups.length
+        ? groups.length + ' jobs' + (list.length > groups.length ? ' (' + list.length + ' ads)' : '')
+        : 'Nothing here.';
       $('radar-status').className = 'status';
     }
 
@@ -246,6 +283,28 @@
       });
     }
 
+    function fetchJobs() {
+      return fetch('/api/jobs', { headers: { Authorization: 'Bearer ' + token } }).then(function (r) {
+        if (!r.ok) throw new Error('The job radar did not answer (' + r.status + ').');
+        return r.json();
+      }).then(function (data) { all = data.jobs || []; render(); });
+    }
+
+    function mute(employer, muted, b) {
+      b.disabled = true;
+      fetch('/api/mute', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ employer: employer, muted: muted })
+      }).then(function (r) {
+        if (!r.ok) throw new Error('Could not save (' + r.status + ').');
+        return fetchJobs();
+      }).catch(function (e) {
+        b.disabled = false;
+        $('radar-status').textContent = e.message; $('radar-status').className = 'status err';
+      });
+    }
+
     document.querySelectorAll('.tab').forEach(function (t) {
       t.addEventListener('click', function () {
         tab = t.getAttribute('data-tab'); shown = PAGE;
@@ -260,11 +319,7 @@
       load: function (t) {
         token = t;
         $('radar').hidden = false; document.querySelector('main').classList.add('wide');
-        fetch('/api/jobs', { headers: { Authorization: 'Bearer ' + token } }).then(function (r) {
-          if (!r.ok) throw new Error('The job radar did not answer (' + r.status + ').');
-          return r.json();
-        }).then(function (data) { all = data.jobs || []; render(); })
-          .catch(function (e) { $('radar-status').textContent = e.message; $('radar-status').className = 'status err'; });
+        fetchJobs().catch(function (e) { $('radar-status').textContent = e.message; $('radar-status').className = 'status err'; });
       }
     };
   })();
