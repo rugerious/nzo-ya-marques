@@ -23,7 +23,7 @@ jobs:
       - name: Fetch from Open-Meteo
         run: python3 -I briefing/weather.py > weather.json
 
-      - uses: aws-actions/configure-aws-credentials@v6.3.0 # Node 24
+      - uses: aws-actions/configure-aws-credentials@v6.3.3 # Node 24
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: eu-west-2
